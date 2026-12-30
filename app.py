@@ -44,18 +44,25 @@ def translate():
         response = requests.get(
             MYMEMORY_URL,
             params=params,
-            timeout=30
+            timeout=30,
+            headers={
+                "User-Agent": "Mozilla/5.0"
+            }
         )
 
         response.raise_for_status()
         result = response.json()
 
         if result.get("responseStatus") != 200:
+            error_message = result.get(
+                "responseDetails",
+                "Translation failed. Please try again."
+            )
+
+            print("MYMEMORY RESPONSE ERROR:", error_message)
+
             return jsonify({
-                "error": result.get(
-                    "responseDetails",
-                    "Translation failed. Please try again."
-                )
+                "error": error_message
             }), 502
 
         translated_text = (
@@ -72,12 +79,16 @@ def translate():
             "translated_text": translated_text
         })
 
-    except requests.exceptions.RequestException:
+    except requests.exceptions.RequestException as e:
+        print("MYMEMORY API ERROR:", repr(e))
+
         return jsonify({
             "error": "Translation service is unavailable. Please try again."
         }), 503
 
-    except Exception:
+    except Exception as e:
+        print("GENERAL ERROR:", repr(e))
+
         return jsonify({
             "error": "Something went wrong. Please try again."
         }), 500
