@@ -1,177 +1,98 @@
-// Get HTML Elements
-const inputText = document.getElementById("inputText");
-const outputText = document.getElementById("outputText");
 
-const sourceLanguage = document.getElementById("sourceLanguage");
-const targetLanguage = document.getElementById("targetLanguage");
+from flask import Flask, render_template, request, jsonify
+import requests
 
-const translateButton = document.getElementById("translateButton");
-const copyButton = document.getElementById("copyButton");
-const speakButton = document.getElementById("speakButton");
-const swapButton = document.getElementById("swapButton");
+app = Flask(__name__)
 
-const statusMessage = document.getElementById("statusMessage");
+GOOGLE_TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+
+SUPPORTED_LANGUAGES = {
+    "auto", "en", "ta", "hi", "te", "ml", "kn",
+    "fr", "de", "es", "ja", "ko", "zh-CN"
+}
 
 
-// Translation Function
-translateButton.addEventListener("click", async function () {
+@app.route("/")
+def home():
+    return render_template("index.html")
 
-    const text = inputText.value.trim();
 
-    if (text === "") {
-        statusMessage.textContent = "Please enter some text!";
-        statusMessage.style.color = "red";
-        return;
-    }
+@app.route("/translate", methods=["POST"])
+def translate():
+    try:
+        data = request.get_json(silent=True) or {}
 
-    if (sourceLanguage.value === targetLanguage.value) {
-        statusMessage.textContent = "Please select different languages.";
-        statusMessage.style.color = "red";
-        return;
-    }
+        text = data.get("text", "").strip()
+        source = data.get("source", "auto")
+        target = data.get("target", "ta")
 
-    translateButton.disabled = true;
-    translateButton.textContent = "Translating...";
+        if not text:
+            return jsonify({"error": "Please enter text."}), 400
 
-    statusMessage.textContent = "Please wait...";
-    statusMessage.style.color = "blue";
+        if source not in SUPPORTED_LANGUAGES:
+            return jsonify({"error": "Invalid source language."}), 400
 
-    try {
+        if target not in SUPPORTED_LANGUAGES or target == "auto":
+            return jsonify({"error": "Invalid target language."}), 400
 
-        const response = await fetch("/translate", {
+        if source == target:
+            return jsonify({"error": "Please select different languages."}), 400
 
-            method: "POST",
+        if len(text) > 5000:
+            return jsonify({"error": "Please enter text within 5000 characters."}), 400
 
-            headers: {
-                "Content-Type": "application/json"
-            },
-
-            body: JSON.stringify({
-
-                text: text,
-
-                source: sourceLanguage.value,
-
-                target: targetLanguage.value
-
-            })
-
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.error || "Translation failed.");
+        params = {
+            "client": "gtx",
+            "sl": source,
+            "tl": target,
+            "dt": "t",
+            "q": text
         }
 
-        outputText.value = data.translated_text;
+        response = requests.get(
+            GOOGLE_TRANSLATE_URL,
+            params=params,
+            timeout=30,
+            headers={
+                "User-Agent": "Mozilla/5.0"
+            }
+        )
 
-        statusMessage.textContent = "Translation completed successfully!";
-        statusMessage.style.color = "green";
+        if response.status_code == 429:
+            return jsonify({
+                "error": "Translation service is temporarily busy. Please try again later."
+            }), 503
 
-    }
+        response.raise_for_status()
+        result = response.json()
 
-    catch (error) {
+        translated_text = "".join(
+            segment[0]
+            for segment in result[0]
+            if segment and segment[0]
+        )
 
-        statusMessage.textContent = error.message;
-        statusMessage.style.color = "red";
+        if not translated_text:
+            return jsonify({
+                "error": "Translation was not returned. Please try again."
+            }), 502
 
-    }
+        return jsonify({
+            "translated_text": translated_text
+        })
 
-    finally {
+    except requests.exceptions.RequestException as e:
+        print("GOOGLE TRANSLATE ERROR:", repr(e))
+        return jsonify({
+            "error": "Translation service is unavailable. Please try again."
+        }), 503
 
-        translateButton.disabled = false;
-        translateButton.textContent = "Translate Now →";
-
-    }
-
-});
-
-
-// Copy Translation
-copyButton.addEventListener("click", async function () {
-
-    const translatedText = outputText.value;
-
-    if (translatedText.trim() === "") {
-
-        statusMessage.textContent = "No translation to copy!";
-        statusMessage.style.color = "red";
-        return;
-
-    }
-
-    try {
-
-        await navigator.clipboard.writeText(translatedText);
-
-        statusMessage.textContent = "Translation copied!";
-        statusMessage.style.color = "green";
-
-    }
-
-    catch (error) {
-
-        statusMessage.textContent = "Unable to copy text.";
-        statusMessage.style.color = "red";
-
-    }
-
-});
+    except Exception as e:
+        print("GENERAL ERROR:", repr(e))
+        return jsonify({
+            "error": "Something went wrong. Please try again."
+        }), 500
 
 
-// Text To Speech
-speakButton.addEventListener("click", function () {
-
-    const text = outputText.value;
-
-    if (text.trim() === "") {
-
-        statusMessage.textContent = "No text available to speak!";
-        statusMessage.style.color = "red";
-        return;
-
-    }
-
-    window.speechSynthesis.cancel();
-
-    const speech = new SpeechSynthesisUtterance(text);
-
-    speech.lang = targetLanguage.value;
-
-    speech.rate = 1;
-
-    window.speechSynthesis.speak(speech);
-
-});
-
-
-// Swap Languages
-swapButton.addEventListener("click", function () {
-
-    if (sourceLanguage.value === "auto") {
-
-        statusMessage.textContent =
-            "Select a source language before swapping.";
-
-        statusMessage.style.color = "red";
-        return;
-
-    }
-
-    const temporaryLanguage = sourceLanguage.value;
-
-    sourceLanguage.value = targetLanguage.value;
-
-    targetLanguage.value = temporaryLanguage;
-
-    const temporaryText = inputText.value;
-
-    inputText.value = outputText.value;
-
-    outputText.value = temporaryText;
-
-    statusMessage.textContent = "Languages swapped!";
-    statusMessage.style.color = "green";
-
-});
+if __name__ == "__main__":
+    app.run(debug=False)
