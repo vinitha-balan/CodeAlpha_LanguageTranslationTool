@@ -4,7 +4,12 @@ import requests
 
 app = Flask(__name__)
 
-MYMEMORY_URL = "https://api.mymemory.translated.net/get"
+GOOGLE_TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+
+SUPPORTED_LANGUAGES = {
+    "auto", "en", "ta", "hi", "te", "ml", "kn",
+    "fr", "de", "es", "ja", "ko", "zh-CN"
+}
 
 
 @app.route("/")
@@ -18,31 +23,34 @@ def translate():
         data = request.get_json(silent=True) or {}
 
         text = data.get("text", "").strip()
-        source = data.get("source", "en")
+        source = data.get("source", "auto")
         target = data.get("target", "ta")
 
         if not text:
-            return jsonify({
-                "error": "Please enter text to translate."
-            }), 400
+            return jsonify({"error": "Please enter text."}), 400
+
+        if source not in SUPPORTED_LANGUAGES:
+            return jsonify({"error": "Invalid source language."}), 400
+
+        if target not in SUPPORTED_LANGUAGES or target == "auto":
+            return jsonify({"error": "Invalid target language."}), 400
 
         if source == target:
-            return jsonify({
-                "error": "Please select different languages."
-            }), 400
+            return jsonify({"error": "Please select different languages."}), 400
 
-        if len(text.encode("utf-8")) > 500:
-            return jsonify({
-                "error": "Please enter text within 500 bytes."
-            }), 400
+        if len(text) > 5000:
+            return jsonify({"error": "Please enter text within 5000 characters."}), 400
 
         params = {
-            "q": text,
-            "langpair": f"{source}|{target}"
+            "client": "gtx",
+            "sl": source,
+            "tl": target,
+            "dt": "t",
+            "q": text
         }
 
         response = requests.get(
-            MYMEMORY_URL,
+            GOOGLE_TRANSLATE_URL,
             params=params,
             timeout=30,
             headers={
@@ -50,29 +58,23 @@ def translate():
             }
         )
 
+        if response.status_code == 429:
+            return jsonify({
+                "error": "Translation service is temporarily busy. Please try again later."
+            }), 503
+
         response.raise_for_status()
         result = response.json()
 
-        if result.get("responseStatus") != 200:
-            error_message = result.get(
-                "responseDetails",
-                "Translation failed. Please try again."
-            )
-
-            print("MYMEMORY RESPONSE ERROR:", error_message)
-
-            return jsonify({
-                "error": error_message
-            }), 502
-
-        translated_text = (
-            result.get("responseData", {})
-            .get("translatedText", "")
+        translated_text = "".join(
+            segment[0]
+            for segment in result[0]
+            if segment and segment[0]
         )
 
         if not translated_text:
             return jsonify({
-                "error": "No translation was returned."
+                "error": "Translation was not returned. Please try again."
             }), 502
 
         return jsonify({
@@ -80,15 +82,13 @@ def translate():
         })
 
     except requests.exceptions.RequestException as e:
-        print("MYMEMORY API ERROR:", repr(e))
-
+        print("GOOGLE TRANSLATE ERROR:", repr(e))
         return jsonify({
             "error": "Translation service is unavailable. Please try again."
         }), 503
 
     except Exception as e:
         print("GENERAL ERROR:", repr(e))
-
         return jsonify({
             "error": "Something went wrong. Please try again."
         }), 500
