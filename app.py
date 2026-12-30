@@ -1,10 +1,10 @@
+
 from flask import Flask, render_template, request, jsonify
 import requests
 
 app = Flask(__name__)
 
-# Google Colab AI Translation API
-API_URL = "https://deluge-photo-awkward.ngrok-free.dev/translate"
+MYMEMORY_URL = "https://api.mymemory.translated.net/get"
 
 
 @app.route("/")
@@ -14,9 +14,8 @@ def home():
 
 @app.route("/translate", methods=["POST"])
 def translate():
-
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
 
         text = data.get("text", "").strip()
         source = data.get("source", "en")
@@ -32,41 +31,57 @@ def translate():
                 "error": "Please select different languages."
             }), 400
 
-        if len(text) > 500:
+        if len(text.encode("utf-8")) > 500:
             return jsonify({
-                "error": "Please enter text within 500 characters."
+                "error": "Please enter text within 500 bytes."
             }), 400
 
-        payload = {
-            "text": text,
-            "source": source,
-            "target": target
+        params = {
+            "q": text,
+            "langpair": f"{source}|{target}"
         }
 
-        response = requests.post(
-            API_URL,
-            json=payload,
-            timeout=120
+        response = requests.get(
+            MYMEMORY_URL,
+            params=params,
+            timeout=30
         )
 
         response.raise_for_status()
-
         result = response.json()
 
+        if result.get("responseStatus") != 200:
+            return jsonify({
+                "error": result.get(
+                    "responseDetails",
+                    "Translation failed. Please try again."
+                )
+            }), 502
+
+        translated_text = (
+            result.get("responseData", {})
+            .get("translatedText", "")
+        )
+
+        if not translated_text:
+            return jsonify({
+                "error": "No translation was returned."
+            }), 502
+
         return jsonify({
-            "translated_text": result["translated_text"]
+            "translated_text": translated_text
         })
 
-    except requests.exceptions.RequestException as e:
+    except requests.exceptions.RequestException:
         return jsonify({
-            "error": "AI Translation Server is unavailable. Please try again."
+            "error": "Translation service is unavailable. Please try again."
         }), 503
 
-    except Exception as e:
+    except Exception:
         return jsonify({
-            "error": str(e)
+            "error": "Something went wrong. Please try again."
         }), 500
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=False)
